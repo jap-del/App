@@ -112,10 +112,11 @@ describe('ODsay 프록시', () => {
     assert.equal(res.headers.get('cache-control'), 'no-store');
   });
 
-  it('시간표는 캐시한다', async () => {
+  it('ODsay 결과는 저장하지 않는다 (정책상 저장 불가)', async () => {
     const upstream = mockUpstream('{"result":{}}');
-    await call('/odsay/searchSubwaySchedule?stationID=222');
-    assert.equal(upstream.inits[0].cf.cacheTtl, 21600);
+    const res = await call('/odsay/searchSubwaySchedule?stationID=222');
+    assert.equal(upstream.inits[0].cf, undefined);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   });
 
   it('ODsay 오류는 키 없이 원인만 돌려준다', async () => {
