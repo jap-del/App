@@ -758,3 +758,28 @@ describe('/last-route', () => {
     assert.equal((await res.json()).reason, 'missed');
   });
 });
+
+describe('ODsay 결과 저장 안 함', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('버스 노선 정보는 요청마다 새로 부른다', async () => {
+    let laneCalls = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('busLaneDetail')) {
+        laneCalls += 1;
+        assert.equal(init.cf, undefined, 'ODsay 응답을 캐시하지 않는다');
+        return new Response(JSON.stringify({ result: { busFirstTime: '05:00', busLastTime: '23:00', station: [] } }));
+      }
+      return new Response(JSON.stringify({ result: { path: [{ pathType: 2, subPath: [{ trafficType: 2, sectionTime: 10, startName: 'A', endName: 'B', lane: [{ busNo: '1', busID: 77, busCityCode: 4000 }] }] }] } }));
+    };
+    const env = { DATA_GO_KR_KEY: 'k', ODSAY_KEY: 'o' };
+    const ask = () => worker.fetch(new Request('https://api.example.com/last-route?fromLat=35.87&fromLng=128.6&toLat=35.85&toLng=128.55&at=2026-11-19T18:00:00%2B09:00'), env);
+    await ask();
+    await ask();
+    assert.equal(laneCalls, 2);
+  });
+});

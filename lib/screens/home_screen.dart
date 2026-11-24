@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../legal/consent_store.dart';
 import '../logic/alert_planner.dart';
+import '../logic/check_window.dart';
 import '../models/home_place.dart';
 import '../models/last_route.dart';
 import '../services/location_service.dart';
@@ -26,7 +27,11 @@ class HomeScreen extends StatefulWidget {
     required this.onWithdrawn,
     this.notifications,
     this.adBanner,
-  });
+    this.afterMapClosed,
+    this.adFreeSection,
+    this.autoCheckOnlyAtNight = false,
+    DateTime Function()? now,
+  }) : now = now ?? DateTime.now;
 
   final TransitService transit;
   final SettingsStore settings;
@@ -41,6 +46,18 @@ class HomeScreen extends StatefulWidget {
 
   /// 화면 아래에 붙는 광고. 테스트에서는 null로 두어 광고를 뺀다.
   final Widget? adBanner;
+
+  /// 지도 화면을 닫은 뒤 불린다 (전면 영상 광고 자리). 인자는 출발 시각.
+  final Future<void> Function(DateTime departBy)? afterMapClosed;
+
+  /// 설정 화면에 넣을 광고 제거 메뉴. 테스트에서는 null.
+  final Widget? adFreeSection;
+
+  /// true면 저녁 시간대([isAutoCheckTime])에만 앱을 열 때 자동으로 막차를 확인한다.
+  /// 낮에는 "지금 확인하기"를 눌러야 확인한다 (길찾기 요금 절약).
+  final bool autoCheckOnlyAtNight;
+
+  final DateTime Function() now;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -61,6 +78,9 @@ class _HomeScreenState extends State<HomeScreen> {
   RoutePreference _viewing = RoutePreference.latest;
   bool _loading = true;
   bool _noRoute = false;
+
+  /// 낮이라 자동 확인을 건너뛰고 버튼을 기다리는 중.
+  bool _waitingForEvening = false;
   String? _error;
   Timer? _ticker;
 
@@ -68,9 +88,14 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _load();
-    // 남은 시간 표시를 30초마다 새로 그린다.
+    // 남은 시간 표시를 30초마다 새로 그린다. 앱을 켜 둔 채 저녁이 되면 그때 확인한다.
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (_waitingForEvening && !_loading && isAutoCheckTime(widget.now())) {
+        _refresh();
+      } else {
+        setState(() {});
+      }
     });
   }
 
@@ -91,6 +116,20 @@ class _HomeScreenState extends State<HomeScreen> {
       _preference = preference;
       _viewing = preference;
     });
+    await _autoRefresh();
+  }
+
+  /// 앱을 열었을 때의 자동 확인. 낮에는 건너뛰고 버튼을 보여준다.
+  Future<void> _autoRefresh() async {
+    if (_home != null &&
+        widget.autoCheckOnlyAtNight &&
+        !isAutoCheckTime(widget.now())) {
+      setState(() {
+        _loading = false;
+        _waitingForEvening = true;
+      });
+      return;
+    }
     await _refresh();
   }
 
@@ -112,6 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     setState(() {
       _loading = true;
+      _waitingForEvening = false;
       _error = null;
       _noRoute = false;
     });
@@ -176,10 +216,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openSettings() async {
+    final pausedBefore = await widget.consent.isLocationPaused();
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
           consent: widget.consent,
+          adFreeSection: widget.adFreeSection,
           onWithdrawn: () async {
             await widget.notifications?.clear();
             widget.onWithdrawn();
@@ -187,8 +230,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    // 일시 중지 설정이 바뀌었을 수 있다.
-    if (mounted && _home != null) await _refresh();
+    // 위치 일시 중지를 바꿨을 때만 다시 확인한다 (그냥 둘러보고 나오면 요금이 들지 않게).
+    if (!mounted || _home == null) return;
+    if (await widget.consent.isLocationPaused() != pausedBefore) {
+      await _autoRefresh();
+    }
   }
 
   Future<void> _changePreference(RoutePreference preference) async {
@@ -200,10 +246,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await _updateNotifications();
   }
 
-  void _showMap(LastRoute route) {
+  Future<void> _showMap(LastRoute route) async {
     final home = _home;
     if (home == null) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => RouteMapScreen(
           route: route,
@@ -213,6 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+    await widget.afterMapClosed?.call(route.departBy);
   }
 
   Future<void> _changeLead(int minutes) async {
@@ -285,6 +332,28 @@ class _HomeScreenState extends State<HomeScreen> {
           Text(
             _error!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
+          )
+        else if (_waitingForEvening)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('막차는 저녁 5시부터 앱을 열면 자동으로 확인해요.'),
+                  const SizedBox(height: 4),
+                  Text(
+                    '출발 알림도 그때 맞춰져요.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _refresh,
+                    child: const Text('지금 확인하기'),
+                  ),
+                ],
+              ),
+            ),
           )
         else if (_noRoute)
           const Text('오늘은 집까지 가는 대중교통이 끝났어요.')

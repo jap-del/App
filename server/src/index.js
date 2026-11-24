@@ -23,15 +23,15 @@ const SEOUL_BUS_BASE = 'http://ws.bus.go.kr/api/rest';
 
 /**
  * 앱이 부를 수 있는 ODsay API와 캐시 시간(초).
- * 좌표가 들어가는 길찾기는 캐시하지 않는다 (이용자 위치를 남기지 않기 위해).
+ * ODsay는 정책상 결과를 저장할 수 없어서(2026-11 문의 답변) 모두 캐시하지 않는다.
  */
 export const ODSAY_APIS = {
   searchPubTransPathT: 0, // 대중교통 길찾기
-  searchSubwaySchedule: 6 * 60 * 60, // 지하철역 전체 시간표
-  subwayTimeTable: 6 * 60 * 60, // 지하철역 전체 시간표(구)
-  subwayStationInfo: 6 * 60 * 60, // 지하철역 세부 정보
-  busLaneDetail: 6 * 60 * 60, // 버스 노선 상세 (첫차, 막차)
-  busStationInfo: 60 * 60, // 버스 정류장 세부 정보
+  searchSubwaySchedule: 0, // 지하철역 전체 시간표
+  subwayTimeTable: 0, // 지하철역 전체 시간표(구)
+  subwayStationInfo: 0, // 지하철역 세부 정보
+  busLaneDetail: 0, // 버스 노선 상세 (첫차, 막차)
+  busStationInfo: 0, // 버스 정류장 세부 정보
 };
 
 /** 앱이 부를 수 있는 TAGO 서비스 목록. 이 밖의 요청은 막는다. */
@@ -244,7 +244,7 @@ function inKorea(lat, lng) {
 
 /** 한 요청에서 바깥 API를 부를 수 있는 횟수. Cloudflare 무료 요금제 한도(50) 안에서 쓴다. */
 const SUBREQUEST_BUDGET = 45;
-/** 한 요청에서 ODsay 버스 노선 정보를 부르는 횟수. ODsay 무료 한도가 하루 30건이라 아낀다. */
+/** 한 요청에서 ODsay 버스 노선 정보를 부르는 횟수. ODsay는 호출마다 요금(Flex 건당 25원)이 들어 아낀다. */
 const BUS_LOOKUP_BUDGET = 3;
 
 /** 요청 사이에 재사용하는 메모리 캐시 (Worker가 살아 있는 동안만 유지). 위치는 넣지 않는다. */
@@ -276,6 +276,8 @@ class UpstreamError extends Error {
 function createData(env, origin) {
   let subrequests = 0;
   let busLookups = 0;
+  // ODsay 결과는 요청이 끝나면 버린다 (요청 사이에 저장하지 않음). 한 요청 안의 중복 호출만 막는다.
+  const busLanes = new Map();
 
   async function getJson(upstream, cacheSeconds, headers = {}) {
     if (subrequests >= SUBREQUEST_BUDGET) throw new UpstreamError('budget', 'budget');
@@ -376,12 +378,12 @@ function createData(env, origin) {
     },
 
     busLane(busID) {
-      const key = `bus:${busID}`;
-      const hit = memory.get(key);
-      if (hit && hit.expires > Date.now()) return hit.value;
+      if (busLanes.has(busID)) return busLanes.get(busID);
       if (busLookups >= BUS_LOOKUP_BUDGET) return null;
       busLookups += 1;
-      return cached(key, 24 * 60 * 60, () => this.odsay('busLaneDetail', { busID }));
+      const value = this.odsay('busLaneDetail', { busID });
+      busLanes.set(busID, value);
+      return value;
     },
   };
 }
