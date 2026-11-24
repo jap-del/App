@@ -37,6 +37,7 @@ Future<void> main() async {
           onWithdrawn: onWithdrawn,
           notifications: notifications,
           adBanner: AdBanner(adFree: adFree),
+          autoCheckOnlyAtNight: true,
           afterMapClosed: (departBy) =>
               videoAds.maybeShowInterstitial(departBy: departBy),
           adFreeSection: AdFreeSection(

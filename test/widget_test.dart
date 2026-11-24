@@ -108,7 +108,85 @@ LastTrainApp _kindsApp() => LastTrainApp(
   ),
 );
 
+class _CountingTransit extends SampleTransitService {
+  _CountingTransit() : super(now: () => DateTime(2026, 11, 16, 22, 0));
+  int calls = 0;
+
+  @override
+  Future<LastRoute?> lastRouteHome({
+    required double fromLat,
+    required double fromLng,
+    required HomePlace home,
+  }) {
+    calls += 1;
+    return super.lastRouteHome(fromLat: fromLat, fromLng: fromLng, home: home);
+  }
+}
+
+LastTrainApp _buildNightOnlyApp(_CountingTransit transit, DateTime now) =>
+    LastTrainApp(
+      home: HomeScreen(
+        transit: transit,
+        settings: SettingsStore(),
+        locate: () async => (lat: 37.5665, lng: 126.9780),
+        consent: ConsentStore(),
+        onWithdrawn: () {},
+        autoCheckOnlyAtNight: true,
+        now: () => now,
+      ),
+    );
+
 void main() {
+  testWidgets('낮에는 앱을 열어도 자동으로 확인하지 않고 버튼을 보여준다', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'home_place': '{"name":"본가","lat":35.1796,"lng":129.0756}',
+    });
+    final transit = _CountingTransit();
+    await tester.pumpWidget(
+      _buildNightOnlyApp(transit, DateTime(2026, 11, 24, 13, 0)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(transit.calls, 0);
+    expect(find.text('지금 확인하기'), findsOneWidget);
+
+    await tester.tap(find.text('지금 확인하기'));
+    await tester.pumpAndSettle();
+    expect(transit.calls, 1);
+    expect(find.text('23:40'), findsOneWidget);
+  });
+
+  testWidgets('저녁에는 앱을 열면 바로 확인한다', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'home_place': '{"name":"본가","lat":35.1796,"lng":129.0756}',
+    });
+    final transit = _CountingTransit();
+    await tester.pumpWidget(
+      _buildNightOnlyApp(transit, DateTime(2026, 11, 24, 21, 0)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(transit.calls, 1);
+    expect(find.text('지금 확인하기'), findsNothing);
+  });
+
+  testWidgets('설정을 둘러보기만 하고 나오면 다시 확인하지 않는다', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'home_place': '{"name":"본가","lat":35.1796,"lng":129.0756}',
+    });
+    final transit = _CountingTransit();
+    await tester.pumpWidget(
+      _buildNightOnlyApp(transit, DateTime(2026, 11, 24, 21, 0)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('설정'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(transit.calls, 1);
+  });
+
   testWidgets('집이 없으면 집 설정을 안내한다', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(buildApp());
